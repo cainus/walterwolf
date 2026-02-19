@@ -1,4 +1,4 @@
-module walterwolf
+module github.com/cainus/walterwolf
 
 go 1.23
 
