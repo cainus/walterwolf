@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
+	"time"
 )
 
 const (
@@ -23,13 +23,15 @@ type LoopOptions struct {
 	RunOnce  bool
 	DryRun   bool
 	JSON     bool
+	Deadline time.Time // zero value means no limit
 }
 
 type LoopResult struct {
-	TotalIterations int
-	FinalResult     *ReviewResult
-	Clean           bool
-	Error           error
+	TotalIterations   int
+	FinalResult       *ReviewResult
+	Clean             bool
+	Error             error
+	TimeLimitExceeded bool
 }
 
 // emitEvent writes a JSON-encoded event to the errWriter. Both marshaling errors
@@ -140,6 +142,24 @@ func (ls *loopState) emitFixStart(iteration, count int) {
 	}
 }
 
+// emitTimeLimitExceeded emits the time_limit_exceeded event or prints a message.
+func (ls *loopState) emitTimeLimitExceeded(iteration int) {
+	if ls.opts.JSON {
+		emitEvent(ls.ew, map[string]interface{}{"type": "time_limit_exceeded", "iteration": iteration})
+	} else {
+		PrintTimeLimitExceeded(ls.w)
+	}
+}
+
+// emitWarning emits a warning event or prints a warning message.
+func (ls *loopState) emitWarning(iteration int, msg string) {
+	if ls.opts.JSON {
+		emitEvent(ls.ew, map[string]interface{}{"type": "warning", "iteration": iteration, "message": msg})
+	} else {
+		PrintWarning(ls.w, msg)
+	}
+}
+
 // emitFixDone emits the fix_done event or prints the fix done message.
 func (ls *loopState) emitFixDone(iteration int) {
 	if ls.opts.JSON {
@@ -150,7 +170,7 @@ func (ls *loopState) emitFixDone(iteration int) {
 }
 
 func RunLoop(ctx context.Context, opts LoopOptions) LoopResult {
-	if opts.RunOnce {
+	if opts.RunOnce || opts.DryRun {
 		return runOnce(ctx, opts)
 	}
 
@@ -233,6 +253,21 @@ func RunLoop(ctx context.Context, opts LoopOptions) LoopResult {
 		ls.emitFixDone(iteration)
 		if err := ew.writeErr(); err != nil {
 			return LoopResult{TotalIterations: iteration, Error: err}
+		}
+
+		// Check time limit after fixes, before starting next round.
+		if !opts.Deadline.IsZero() && time.Now().After(opts.Deadline) {
+			ls.emitTimeLimitExceeded(iteration)
+			ls.emitDone(false, iteration)
+			if err := ew.writeErr(); err != nil {
+				return LoopResult{TotalIterations: iteration, Error: err}
+			}
+			return LoopResult{
+				TotalIterations:   iteration,
+				FinalResult:       lastResult,
+				Clean:             false,
+				TimeLimitExceeded: true,
+			}
 		}
 	}
 
@@ -337,7 +372,7 @@ func runOnce(ctx context.Context, opts LoopOptions) LoopResult {
 
 	cs := result.CriticalAndSerious()
 	if len(cs) == 0 {
-		fmt.Fprintf(os.Stderr, "Warning: review found issues but none matched critical/serious levels; no fixes will be attempted\n")
+		ls.emitWarning(1, "review found issues but none matched critical/serious levels; no fixes will be attempted")
 		ls.emitDone(false, 1)
 		if err := ew.writeErr(); err != nil {
 			return LoopResult{TotalIterations: 1, Error: err}

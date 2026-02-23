@@ -29,13 +29,57 @@ type AssistantMessage struct {
 
 // ContentBlock describes a content block within an assistant message.
 type ContentBlock struct {
-	Type string `json:"type"` // "tool_use", "text"
-	Name string `json:"name"` // tool name for tool_use blocks (e.g., "Read", "Edit", "Grep")
+	Type  string          `json:"type"`  // "tool_use", "text"
+	Name  string          `json:"name"`  // tool name for tool_use blocks (e.g., "Read", "Edit", "Grep")
+	Text  string          `json:"text"`  // text content for text blocks
+	Input json.RawMessage `json:"input"` // tool arguments for tool_use blocks
 }
 
-// processReviewStream reads NDJSON from reader, prints tool names as progress
-// to w, and returns the parsed ReviewResult from the final result line.
-func processReviewStream(reader io.Reader, w io.Writer) (*ReviewResult, error) {
+// ProgressFunc is called for each content block in assistant messages during streaming.
+type ProgressFunc func(block ContentBlock)
+
+// TextProgress returns a ProgressFunc that writes human-readable progress to w.
+func TextProgress(w io.Writer) ProgressFunc {
+	return func(block ContentBlock) {
+		switch block.Type {
+		case "tool_use":
+			if block.Name != "" {
+				fmt.Fprintf(w, "    %s\n", toolSummary(block))
+			}
+		case "text":
+			if block.Text != "" {
+				fmt.Fprintf(w, "    %s\n", block.Text)
+			}
+		}
+	}
+}
+
+// JSONProgress returns a ProgressFunc that emits NDJSON events to w.
+func JSONProgress(w io.Writer) ProgressFunc {
+	return func(block ContentBlock) {
+		switch block.Type {
+		case "tool_use":
+			if block.Name != "" {
+				json.NewEncoder(w).Encode(map[string]interface{}{
+					"type":    "tool_use",
+					"tool":    block.Name,
+					"summary": toolSummary(block),
+				})
+			}
+		case "text":
+			if block.Text != "" {
+				json.NewEncoder(w).Encode(map[string]interface{}{
+					"type": "assistant_text",
+					"text": block.Text,
+				})
+			}
+		}
+	}
+}
+
+// processReviewStream reads NDJSON from reader, reports progress via onProgress,
+// and returns the parsed ReviewResult from the final result line.
+func processReviewStream(reader io.Reader, onProgress ProgressFunc) (*ReviewResult, error) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024) // 10MB max line
 
@@ -55,7 +99,7 @@ func processReviewStream(reader io.Reader, w io.Writer) (*ReviewResult, error) {
 
 		switch sl.Type {
 		case "assistant":
-			printToolProgress(sl.Message, w)
+			emitProgress(sl.Message, onProgress)
 		case "result":
 			resultLine = &sl
 		}
@@ -84,9 +128,9 @@ func processReviewStream(reader io.Reader, w io.Writer) (*ReviewResult, error) {
 	return &result, nil
 }
 
-// processFixStream reads NDJSON from reader, prints tool names as progress
-// to w, and checks the final result line for errors.
-func processFixStream(reader io.Reader, w io.Writer) error {
+// processFixStream reads NDJSON from reader, reports progress via onProgress,
+// and checks the final result line for errors.
+func processFixStream(reader io.Reader, onProgress ProgressFunc) error {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024) // 10MB max line
 
@@ -106,7 +150,7 @@ func processFixStream(reader io.Reader, w io.Writer) error {
 
 		switch sl.Type {
 		case "assistant":
-			printToolProgress(sl.Message, w)
+			emitProgress(sl.Message, onProgress)
 		case "result":
 			resultLine = &sl
 		}
@@ -127,10 +171,74 @@ func processFixStream(reader io.Reader, w io.Writer) error {
 	return nil
 }
 
-// printToolProgress extracts tool_use blocks from assistant messages and prints
-// the tool name indented under the current step.
-func printToolProgress(messageJSON json.RawMessage, w io.Writer) {
-	if len(messageJSON) == 0 {
+// toolSummary returns a short one-line description of a tool_use block,
+// including key arguments when available (e.g. "Read: main.go").
+func toolSummary(block ContentBlock) string {
+	if len(block.Input) == 0 {
+		return block.Name
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(block.Input, &fields); err != nil {
+		return block.Name
+	}
+
+	str := func(key string) string {
+		raw, ok := fields[key]
+		if !ok {
+			return ""
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return s
+	}
+
+	switch block.Name {
+	case "Read", "Edit", "Write":
+		if fp := str("file_path"); fp != "" {
+			return fmt.Sprintf("%s: %s", block.Name, fp)
+		}
+	case "Glob":
+		if p := str("pattern"); p != "" {
+			return fmt.Sprintf("%s: %s", block.Name, p)
+		}
+	case "Grep":
+		pattern := str("pattern")
+		if pattern == "" {
+			break
+		}
+		suffix := ""
+		if g := str("glob"); g != "" {
+			suffix = " in " + g
+		} else if p := str("path"); p != "" {
+			suffix = " in " + p
+		}
+		return fmt.Sprintf(`%s: "%s"%s`, block.Name, pattern, suffix)
+	case "Bash":
+		if cmd := str("command"); cmd != "" {
+			if len(cmd) > 60 {
+				cmd = cmd[:57] + "..."
+			}
+			return fmt.Sprintf("%s: %s", block.Name, cmd)
+		}
+	case "Task":
+		if p := str("prompt"); p != "" {
+			if len(p) > 60 {
+				p = p[:57] + "..."
+			}
+			return fmt.Sprintf("%s: %s", block.Name, p)
+		}
+	}
+
+	return block.Name
+}
+
+// emitProgress extracts content blocks from assistant messages and calls
+// onProgress for each tool_use or text block.
+func emitProgress(messageJSON json.RawMessage, onProgress ProgressFunc) {
+	if len(messageJSON) == 0 || onProgress == nil {
 		return
 	}
 
@@ -140,8 +248,6 @@ func printToolProgress(messageJSON json.RawMessage, w io.Writer) {
 	}
 
 	for _, block := range msg.Content {
-		if block.Type == "tool_use" && block.Name != "" {
-			fmt.Fprintf(w, "    %s\n", block.Name)
-		}
+		onProgress(block)
 	}
 }

@@ -69,8 +69,16 @@ func PrintReportOnly(w io.Writer, result *ReviewResult) {
 	fmt.Fprintf(w, "\n  Summary: %s\n", result.Summary)
 }
 
+func PrintTimeLimitExceeded(w io.Writer) {
+	fmt.Fprintln(w, "  Time limit exceeded. Stopping.")
+}
+
 func PrintDryRunSkip(w io.Writer) {
 	fmt.Fprintln(w, "  (dry-run: skipping fixes)")
+}
+
+func PrintWarning(w io.Writer, msg string) {
+	fmt.Fprintf(w, "  WARNING: %s\n", msg)
 }
 
 func PrintError(w io.Writer, msg string) {

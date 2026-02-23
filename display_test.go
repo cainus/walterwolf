@@ -112,3 +112,12 @@ func TestPrintDryRunSkip(t *testing.T) {
 		t.Errorf("expected dry-run mention: %q", output)
 	}
 }
+
+func TestPrintTimeLimitExceeded(t *testing.T) {
+	var buf bytes.Buffer
+	PrintTimeLimitExceeded(&buf)
+	output := buf.String()
+	if !strings.Contains(output, "Time limit exceeded") {
+		t.Errorf("expected time limit message: %q", output)
+	}
+}

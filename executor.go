@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,13 +31,14 @@ const MinClaudeCLIVersion = "2.0.0"
 
 // MaxClaudeCLIVersion is the maximum version of the claude CLI that has been
 // verified to treat --allowedTools as a restrictive whitelist.
-const MaxClaudeCLIVersion = "2.1.34"
+const MaxClaudeCLIVersion = "2.1.50"
 
 // checkClaudeCLIVersion verifies the installed claude CLI version is within
 // the range that is known to treat --allowedTools as a restrictive whitelist.
 // Returns an error if the version cannot be determined or is outside the
-// verified range. Callers should treat the error as a warning (log to stderr)
-// rather than a hard failure, since the version check is best-effort.
+// verified range. Callers must treat the error as a hard failure to prevent
+// running with --dangerously-skip-permissions when --allowedTools behavior
+// has not been verified. Use --skip-version-check to override.
 func checkClaudeCLIVersion() error {
 	out, err := exec.Command(defaultClaudeCLIPath, "--version").Output()
 	if err != nil {
@@ -77,14 +79,18 @@ func compareVersions(a, b string) (int, error) {
 	for i := 0; i < len(aParts) || i < len(bParts); i++ {
 		var aNum, bNum int
 		if i < len(aParts) {
-			if n, _ := fmt.Sscanf(aParts[i], "%d", &aNum); n != 1 {
+			val, err := strconv.Atoi(aParts[i])
+			if err != nil {
 				return 0, fmt.Errorf("cannot parse version segment %q in %q", aParts[i], a)
 			}
+			aNum = val
 		}
 		if i < len(bParts) {
-			if n, _ := fmt.Sscanf(bParts[i], "%d", &bNum); n != 1 {
+			val, err := strconv.Atoi(bParts[i])
+			if err != nil {
 				return 0, fmt.Errorf("cannot parse version segment %q in %q", bParts[i], b)
 			}
+			bNum = val
 		}
 		if aNum < bNum {
 			return -1, nil
@@ -182,8 +188,11 @@ type Executor interface {
 
 // ClaudeExecutor calls claude CLI for both review and fix.
 type ClaudeExecutor struct {
-	Output       io.Writer
-	versionOnce  sync.Once
+	Output           io.Writer
+	OnProgress       ProgressFunc
+	SkipVersionCheck bool
+	versionOnce      sync.Once
+	versionErr       error
 }
 
 // withDefaultTimeout returns a context with DefaultCommandTimeout if the parent
@@ -216,12 +225,20 @@ func formatExecError(err error, prefix string) error {
 	return fmt.Errorf("%s: %w", prefix, err)
 }
 
-func (e *ClaudeExecutor) Review(ctx context.Context, dir string, prompt string) (*ReviewResult, error) {
+func (e *ClaudeExecutor) ensureVersionChecked() error {
 	e.versionOnce.Do(func() {
-		if err := checkClaudeCLIVersion(); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
-		}
+		e.versionErr = checkClaudeCLIVersion()
 	})
+	if e.versionErr != nil && !e.SkipVersionCheck {
+		return fmt.Errorf("claude CLI version check failed: %w (use --skip-version-check to override)", e.versionErr)
+	}
+	return nil
+}
+
+func (e *ClaudeExecutor) Review(ctx context.Context, dir string, prompt string) (*ReviewResult, error) {
+	if err := e.ensureVersionChecked(); err != nil {
+		return nil, err
+	}
 
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
@@ -253,7 +270,7 @@ func (e *ClaudeExecutor) Review(ctx context.Context, dir string, prompt string) 
 		return nil, fmt.Errorf("starting claude review: %w", err)
 	}
 
-	result, streamErr := processReviewStream(stdout, e.Output)
+	result, streamErr := processReviewStream(stdout, e.OnProgress)
 
 	// Drain any remaining stdout to prevent the child process from blocking
 	// on a full pipe buffer, which would cause cmd.Wait() to hang.
@@ -280,11 +297,15 @@ func (e *ClaudeExecutor) Review(ctx context.Context, dir string, prompt string) 
 }
 
 func (e *ClaudeExecutor) Fix(ctx context.Context, dir string, issues []Issue) error {
+	if err := e.ensureVersionChecked(); err != nil {
+		return err
+	}
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
 	if len(issues) > MaxFixIssues {
-		fmt.Fprintf(os.Stderr, "Warning: %d issues found but only the first %d will be fixed (MaxFixIssues=%d)\n",
+		fmt.Fprintf(e.Output, "Warning: %d issues found but only the first %d will be fixed (MaxFixIssues=%d)\n",
 			len(issues), MaxFixIssues, MaxFixIssues)
 		issues = issues[:MaxFixIssues]
 	}
@@ -341,7 +362,7 @@ func (e *ClaudeExecutor) Fix(ctx context.Context, dir string, issues []Issue) er
 		return fmt.Errorf("starting claude fix: %w", err)
 	}
 
-	streamErr := processFixStream(stdout, e.Output)
+	streamErr := processFixStream(stdout, e.OnProgress)
 
 	// Drain any remaining stdout to prevent the child process from blocking
 	// on a full pipe buffer, which would cause cmd.Wait() to hang.
@@ -378,8 +399,10 @@ func (e *ClaudeExecutor) Fix(ctx context.Context, dir string, issues []Issue) er
 // external command controls its own behavior. The prompt config option only
 // affects ClaudeExecutor reviews.
 type CommandExecutor struct {
-	Command string
-	Output  io.Writer
+	Command          string
+	Output           io.Writer
+	OnProgress       ProgressFunc
+	SkipVersionCheck bool
 }
 
 func (e *CommandExecutor) Review(ctx context.Context, dir string, _ string) (*ReviewResult, error) {
@@ -410,7 +433,7 @@ func (e *CommandExecutor) Review(ctx context.Context, dir string, _ string) (*Re
 }
 
 func (e *CommandExecutor) Fix(ctx context.Context, dir string, issues []Issue) error {
-	claude := &ClaudeExecutor{Output: e.Output}
+	claude := &ClaudeExecutor{Output: e.Output, OnProgress: e.OnProgress, SkipVersionCheck: e.SkipVersionCheck}
 	return claude.Fix(ctx, dir, issues)
 }
 
@@ -466,11 +489,11 @@ func minimalEnv(issuesFile string) []string {
 }
 
 
-func NewExecutor(cfg Config, w io.Writer) Executor {
+func NewExecutor(cfg Config, w io.Writer, onProgress ProgressFunc, skipVersionCheck bool) Executor {
 	if cfg.Command != "" {
-		return &CommandExecutor{Command: cfg.Command, Output: w}
+		return &CommandExecutor{Command: cfg.Command, Output: w, OnProgress: onProgress, SkipVersionCheck: skipVersionCheck}
 	}
-	return &ClaudeExecutor{Output: w}
+	return &ClaudeExecutor{Output: w, OnProgress: onProgress, SkipVersionCheck: skipVersionCheck}
 }
 
 func ReviewPrompt(cfg Config) string {

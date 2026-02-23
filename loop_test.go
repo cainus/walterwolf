@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 )
 
 type mockExecutor struct {
@@ -228,10 +229,7 @@ func TestLoop_RunOnce_Clean(t *testing.T) {
 
 func TestLoop_DryRun(t *testing.T) {
 	mock := &mockExecutor{
-		reviewResults: []*ReviewResult{
-			dirtyResult(), dirtyResult(), dirtyResult(),
-			dirtyResult(), dirtyResult(), dirtyResult(),
-		},
+		reviewResults: []*ReviewResult{dirtyResult()},
 	}
 	var buf bytes.Buffer
 	result := RunLoop(context.Background(), LoopOptions{
@@ -245,8 +243,8 @@ func TestLoop_DryRun(t *testing.T) {
 	if result.Clean {
 		t.Error("expected dirty result")
 	}
-	if mock.reviewCalls != 6 {
-		t.Errorf("expected 6 review calls, got %d", mock.reviewCalls)
+	if mock.reviewCalls != 1 {
+		t.Errorf("expected 1 review call, got %d", mock.reviewCalls)
 	}
 	if mock.fixCalls != 0 {
 		t.Errorf("expected 0 fix calls, got %d", mock.fixCalls)
@@ -477,6 +475,106 @@ func TestLoop_JSON_ExhaustedIterations(t *testing.T) {
 	for _, e := range events {
 		if e["type"] == "review_done" && e["clean"] != false {
 			t.Errorf("expected all review_done events to be dirty, got clean=true at iteration %v", e["iteration"])
+		}
+	}
+}
+
+func TestLoop_TimeLimitExceeded(t *testing.T) {
+	mock := &mockExecutor{
+		reviewResults: []*ReviewResult{
+			dirtyResult(), dirtyResult(), dirtyResult(),
+			dirtyResult(), dirtyResult(), dirtyResult(),
+		},
+	}
+	var buf bytes.Buffer
+	// Set deadline in the past so it triggers after the first fix.
+	result := RunLoop(context.Background(), LoopOptions{
+		Dir:      "/tmp",
+		Prompt:   "review",
+		Executor: mock,
+		Output:   &buf,
+		Deadline: time.Now().Add(-1 * time.Second),
+	})
+
+	if result.Clean {
+		t.Error("expected dirty result")
+	}
+	if !result.TimeLimitExceeded {
+		t.Error("expected TimeLimitExceeded to be true")
+	}
+	if result.Error != nil {
+		t.Errorf("unexpected error: %v", result.Error)
+	}
+	// Should stop after first iteration (review + fix + time check)
+	if mock.reviewCalls != 1 {
+		t.Errorf("expected 1 review call, got %d", mock.reviewCalls)
+	}
+	if mock.fixCalls != 1 {
+		t.Errorf("expected 1 fix call, got %d", mock.fixCalls)
+	}
+	if result.TotalIterations != 1 {
+		t.Errorf("expected 1 iteration, got %d", result.TotalIterations)
+	}
+}
+
+func TestLoop_TimeLimitNotExceeded(t *testing.T) {
+	mock := &mockExecutor{
+		reviewResults: []*ReviewResult{dirtyResult(), cleanResult(), cleanResult()},
+	}
+	var buf bytes.Buffer
+	// Set deadline far in the future so it never triggers.
+	result := RunLoop(context.Background(), LoopOptions{
+		Dir:      "/tmp",
+		Prompt:   "review",
+		Executor: mock,
+		Output:   &buf,
+		Deadline: time.Now().Add(1 * time.Hour),
+	})
+
+	if !result.Clean {
+		t.Error("expected clean result")
+	}
+	if result.TimeLimitExceeded {
+		t.Error("expected TimeLimitExceeded to be false")
+	}
+	if mock.reviewCalls != 3 {
+		t.Errorf("expected 3 review calls, got %d", mock.reviewCalls)
+	}
+}
+
+func TestLoop_JSON_TimeLimitExceeded(t *testing.T) {
+	mock := &mockExecutor{
+		reviewResults: []*ReviewResult{
+			dirtyResult(), dirtyResult(), dirtyResult(),
+		},
+	}
+	var buf bytes.Buffer
+	result := RunLoop(context.Background(), LoopOptions{
+		Dir:      "/tmp",
+		Prompt:   "review",
+		Executor: mock,
+		Output:   &buf,
+		JSON:     true,
+		Deadline: time.Now().Add(-1 * time.Second),
+	})
+
+	if !result.TimeLimitExceeded {
+		t.Fatal("expected TimeLimitExceeded")
+	}
+
+	events := parseNDJSON(t, &buf)
+
+	// Expected: review_start, review_done, fix_start, fix_done, time_limit_exceeded, done
+	expectedTypes := []string{
+		"review_start", "review_done", "fix_start", "fix_done",
+		"time_limit_exceeded", "done",
+	}
+	if len(events) != len(expectedTypes) {
+		t.Fatalf("expected %d events, got %d: %v", len(expectedTypes), len(events), events)
+	}
+	for i, expected := range expectedTypes {
+		if events[i]["type"] != expected {
+			t.Errorf("event %d: expected type %q, got %q", i, expected, events[i]["type"])
 		}
 	}
 }

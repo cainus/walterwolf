@@ -9,10 +9,11 @@ This is useful as a command line utility to force a clear, unbiased, unrushed co
 ## Usage
 
 ```bash
-walterwolf              # Full review+fix loop (up to 5 iterations)
-walterwolf --dry-run    # Review only, no fixes
-walterwolf --run-once   # Single review+fix pass
-walterwolf --json       # NDJSON progress events
+walterwolf                    # Full review+fix loop (up to 5 iterations)
+walterwolf --dry-run          # Review only, no fixes
+walterwolf --run-once         # Single review+fix pass
+walterwolf --json             # NDJSON progress events
+walterwolf --max-minutes=10   # Stop after 10 minutes (exit code 3)
 ```
 
 ## Install
