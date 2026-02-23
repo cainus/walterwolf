@@ -1,0 +1,87 @@
+main.go
+  ccbc26c123f6477f 10,17,34-42,51-55,64,74-76
+  80e1b6946b17ed97 18
+display.go
+  ccbc26c123f6477f 72-75
+  c025050340fd9cd2 80-83
+README.md
+  ccbc26c123f6477f 16
+loop.go
+  ccbc26c123f6477f 8,26,34,145-153,173,257-271
+  c025050340fd9cd2 154-162,375
+display_test.go
+  ccbc26c123f6477f 115-123
+executor_test.go
+  80e1b6946b17ed97 24-25,27-37,39-44
+  ccbc26c123f6477f 10,18,26,38
+stream.go
+  ccbc26c123f6477f 34-35,38-80,82,102,131,133,153,174-241,251
+loop_test.go
+  ccbc26c123f6477f 10,232,246-247,481-580
+executor.go
+  b0e854366e4e772d 13,82-83,86,89-90,93
+  80e1b6946b17ed97 39-41,193,195,228,230,232-241,300-303,405
+  ccbc26c123f6477f 34,192,273,365,404,436,492,494,496
+  c025050340fd9cd2 308
+stream_test.go
+  ccbc26c123f6477f 5,21,39,47-49,55,67,85,105,113-253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.4",
+  "base_commit_sha": "588fe392605aa1e01ec258cd9cfcd13de467fcef",
+  "prompts": {
+    "80e1b6946b17ed97": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9114f713-9da6-44b3-aad2-80d8adcf3532",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "Greggory Caines <gregg@caines.ca>",
+      "messages": [],
+      "total_additions": 58,
+      "total_deletions": 17,
+      "accepted_lines": 45,
+      "overriden_lines": 0
+    },
+    "b0e854366e4e772d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "699dac4a-0ad0-4afa-a3fe-1e03eee1af98",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "Greggory Caines <gregg@caines.ca>",
+      "messages": [],
+      "total_additions": 7,
+      "total_deletions": 2,
+      "accepted_lines": 7,
+      "overriden_lines": 0
+    },
+    "c025050340fd9cd2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "56d8fffb-3212-4505-98a7-59f4f890e3ad",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "Greggory Caines <gregg@caines.ca>",
+      "messages": [],
+      "total_additions": 15,
+      "total_deletions": 3,
+      "accepted_lines": 15,
+      "overriden_lines": 0
+    },
+    "ccbc26c123f6477f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9731488a-9e97-47d2-9ab4-458fd650ce0b",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "Greggory Caines <gregg@caines.ca>",
+      "messages": [],
+      "total_additions": 474,
+      "total_deletions": 67,
+      "accepted_lines": 449,
+      "overriden_lines": 0
+    }
+  }
+}
