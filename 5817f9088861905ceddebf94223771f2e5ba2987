@@ -1,0 +1,27 @@
+main.go
+  ccbc26c123f6477f 40
+executor_test.go
+  ccbc26c123f6477f 10,18
+executor.go
+  ccbc26c123f6477f 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.7",
+  "base_commit_sha": "5817f9088861905ceddebf94223771f2e5ba2987",
+  "prompts": {
+    "ccbc26c123f6477f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9731488a-9e97-47d2-9ab4-458fd650ce0b",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "Greggory Caines <gregg@caines.ca>",
+      "messages": [],
+      "total_additions": 15,
+      "total_deletions": 146,
+      "accepted_lines": 4,
+      "overriden_lines": 0
+    }
+  }
+}
