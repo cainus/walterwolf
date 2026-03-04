@@ -7,7 +7,7 @@ import (
 
 func TestNewExecutor_DefaultClaude(t *testing.T) {
 	cfg := Config{}
-	exec := NewExecutor(cfg, io.Discard, nil, false)
+	exec := NewExecutor(cfg, io.Discard, nil)
 	if _, ok := exec.(*ClaudeExecutor); !ok {
 		t.Errorf("expected *ClaudeExecutor, got %T", exec)
 	}
@@ -15,33 +15,9 @@ func TestNewExecutor_DefaultClaude(t *testing.T) {
 
 func TestNewExecutor_CustomCommand(t *testing.T) {
 	cfg := Config{Command: "golangci-lint run"}
-	exec := NewExecutor(cfg, io.Discard, nil, false)
+	exec := NewExecutor(cfg, io.Discard, nil)
 	if _, ok := exec.(*CommandExecutor); !ok {
 		t.Errorf("expected *CommandExecutor, got %T", exec)
-	}
-}
-
-func TestNewExecutor_SkipVersionCheck(t *testing.T) {
-	cfg := Config{}
-	exec := NewExecutor(cfg, io.Discard, nil, true)
-	ce, ok := exec.(*ClaudeExecutor)
-	if !ok {
-		t.Fatalf("expected *ClaudeExecutor, got %T", exec)
-	}
-	if !ce.SkipVersionCheck {
-		t.Error("expected SkipVersionCheck to be true")
-	}
-}
-
-func TestNewExecutor_CommandSkipVersionCheck(t *testing.T) {
-	cfg := Config{Command: "golangci-lint run"}
-	exec := NewExecutor(cfg, io.Discard, nil, true)
-	ce, ok := exec.(*CommandExecutor)
-	if !ok {
-		t.Fatalf("expected *CommandExecutor, got %T", exec)
-	}
-	if !ce.SkipVersionCheck {
-		t.Error("expected SkipVersionCheck to be true")
 	}
 }
 

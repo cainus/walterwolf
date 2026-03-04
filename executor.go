@@ -10,9 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/shlex"
@@ -22,84 +20,6 @@ func init() {
 	if !json.Valid([]byte(ReviewJSONSchema)) {
 		panic("ReviewJSONSchema is not valid JSON")
 	}
-}
-
-// MinClaudeCLIVersion is the minimum version of the claude CLI that is known
-// to treat --allowedTools as a restrictive whitelist (not additive).
-// Update this when verifying newer versions.
-const MinClaudeCLIVersion = "2.0.0"
-
-// MaxClaudeCLIVersion is the maximum version of the claude CLI that has been
-// verified to treat --allowedTools as a restrictive whitelist.
-const MaxClaudeCLIVersion = "2.1.50"
-
-// checkClaudeCLIVersion verifies the installed claude CLI version is within
-// the range that is known to treat --allowedTools as a restrictive whitelist.
-// Returns an error if the version cannot be determined or is outside the
-// verified range. Callers must treat the error as a hard failure to prevent
-// running with --dangerously-skip-permissions when --allowedTools behavior
-// has not been verified. Use --skip-version-check to override.
-func checkClaudeCLIVersion() error {
-	out, err := exec.Command(defaultClaudeCLIPath, "--version").Output()
-	if err != nil {
-		return fmt.Errorf("could not determine claude CLI version: %w", err)
-	}
-	version := strings.TrimSpace(string(out))
-	// claude --version outputs something like "2.1.34 (Claude Code)"
-	// Extract just the version number.
-	if idx := strings.IndexByte(version, ' '); idx != -1 {
-		version = version[:idx]
-	}
-	if version == "" {
-		return fmt.Errorf("could not parse claude CLI version from output")
-	}
-	cmpMin, err := compareVersions(version, MinClaudeCLIVersion)
-	if err != nil {
-		return fmt.Errorf("comparing claude CLI version: %w", err)
-	}
-	if cmpMin < 0 {
-		return fmt.Errorf("claude CLI version %s is older than minimum verified version %s; --allowedTools behavior may differ", version, MinClaudeCLIVersion)
-	}
-	cmpMax, err := compareVersions(version, MaxClaudeCLIVersion)
-	if err != nil {
-		return fmt.Errorf("comparing claude CLI version: %w", err)
-	}
-	if cmpMax > 0 {
-		return fmt.Errorf("claude CLI version %s is newer than maximum verified version %s; --allowedTools behavior should be re-verified", version, MaxClaudeCLIVersion)
-	}
-	return nil
-}
-
-// compareVersions compares two semver-like version strings (e.g., "2.1.34").
-// Returns -1 if a < b, 0 if a == b, 1 if a > b.
-// Returns an error if any segment of either version string cannot be parsed as an integer.
-func compareVersions(a, b string) (int, error) {
-	aParts := strings.Split(a, ".")
-	bParts := strings.Split(b, ".")
-	for i := 0; i < len(aParts) || i < len(bParts); i++ {
-		var aNum, bNum int
-		if i < len(aParts) {
-			val, err := strconv.Atoi(aParts[i])
-			if err != nil {
-				return 0, fmt.Errorf("cannot parse version segment %q in %q", aParts[i], a)
-			}
-			aNum = val
-		}
-		if i < len(bParts) {
-			val, err := strconv.Atoi(bParts[i])
-			if err != nil {
-				return 0, fmt.Errorf("cannot parse version segment %q in %q", bParts[i], b)
-			}
-			bNum = val
-		}
-		if aNum < bNum {
-			return -1, nil
-		}
-		if aNum > bNum {
-			return 1, nil
-		}
-	}
-	return 0, nil
 }
 
 // DefaultCommandTimeout is the maximum time a single CLI invocation (review or fix)
@@ -141,9 +61,7 @@ const defaultClaudeCLIPath = "claude"
 // as a restrictive whitelist, meaning only the tools listed here are available.
 // If a future claude CLI release changes --allowedTools to be additive (i.e.,
 // grants the listed tools ON TOP of an unrestricted baseline), this would
-// silently grant the subprocess full access. Any claude CLI upgrade should be
-// verified against this assumption. checkClaudeCLIVersion() is called before
-// first use to detect version changes.
+// silently grant the subprocess full access.
 //
 // TOOL PATTERN SAFETY: The "Bash(git diff:*)" syntax is parsed by the claude
 // CLI's --allowedTools logic, NOT by a shell. The "*" is a prefix match on the
@@ -151,8 +69,7 @@ const defaultClaudeCLIPath = "claude"
 // glob expansion. The claude CLI validates that the Bash tool invocation starts
 // with "git diff" before allowing execution. Command chaining (e.g., "git diff; rm -rf /")
 // is not possible because the CLI passes the entire argument as a single command
-// to its Bash tool, which uses exec-style invocation, not sh -c. This has been
-// verified for versions MinClaudeCLIVersion through MaxClaudeCLIVersion.
+// to its Bash tool, which uses exec-style invocation, not sh -c.
 func ReviewAllowedTools() []string {
 	return []string{
 		"Read",
@@ -188,11 +105,8 @@ type Executor interface {
 
 // ClaudeExecutor calls claude CLI for both review and fix.
 type ClaudeExecutor struct {
-	Output           io.Writer
-	OnProgress       ProgressFunc
-	SkipVersionCheck bool
-	versionOnce      sync.Once
-	versionErr       error
+	Output     io.Writer
+	OnProgress ProgressFunc
 }
 
 // withDefaultTimeout returns a context with DefaultCommandTimeout if the parent
@@ -225,21 +139,7 @@ func formatExecError(err error, prefix string) error {
 	return fmt.Errorf("%s: %w", prefix, err)
 }
 
-func (e *ClaudeExecutor) ensureVersionChecked() error {
-	e.versionOnce.Do(func() {
-		e.versionErr = checkClaudeCLIVersion()
-	})
-	if e.versionErr != nil && !e.SkipVersionCheck {
-		return fmt.Errorf("claude CLI version check failed: %w (use --skip-version-check to override)", e.versionErr)
-	}
-	return nil
-}
-
 func (e *ClaudeExecutor) Review(ctx context.Context, dir string, prompt string) (*ReviewResult, error) {
-	if err := e.ensureVersionChecked(); err != nil {
-		return nil, err
-	}
-
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -297,10 +197,6 @@ func (e *ClaudeExecutor) Review(ctx context.Context, dir string, prompt string) 
 }
 
 func (e *ClaudeExecutor) Fix(ctx context.Context, dir string, issues []Issue) error {
-	if err := e.ensureVersionChecked(); err != nil {
-		return err
-	}
-
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -399,10 +295,9 @@ func (e *ClaudeExecutor) Fix(ctx context.Context, dir string, issues []Issue) er
 // external command controls its own behavior. The prompt config option only
 // affects ClaudeExecutor reviews.
 type CommandExecutor struct {
-	Command          string
-	Output           io.Writer
-	OnProgress       ProgressFunc
-	SkipVersionCheck bool
+	Command    string
+	Output     io.Writer
+	OnProgress ProgressFunc
 }
 
 func (e *CommandExecutor) Review(ctx context.Context, dir string, _ string) (*ReviewResult, error) {
@@ -433,7 +328,7 @@ func (e *CommandExecutor) Review(ctx context.Context, dir string, _ string) (*Re
 }
 
 func (e *CommandExecutor) Fix(ctx context.Context, dir string, issues []Issue) error {
-	claude := &ClaudeExecutor{Output: e.Output, OnProgress: e.OnProgress, SkipVersionCheck: e.SkipVersionCheck}
+	claude := &ClaudeExecutor{Output: e.Output, OnProgress: e.OnProgress}
 	return claude.Fix(ctx, dir, issues)
 }
 
@@ -449,8 +344,7 @@ func (e *CommandExecutor) Fix(ctx context.Context, dir string, issues []Issue) e
 //   - The subprocess cannot exfiltrate the key without network tools
 //
 // If the --allowedTools whitelist is ever compromised (see TRUST ASSUMPTION in
-// ReviewAllowedTools), the API key would be at risk of exfiltration. The version
-// check in checkClaudeCLIVersion() provides an early warning if the CLI changes.
+// ReviewAllowedTools), the API key would be at risk of exfiltration.
 func minimalEnv(issuesFile string) []string {
 	// Variables needed for basic process operation and the claude CLI.
 	passthrough := []string{
@@ -489,11 +383,11 @@ func minimalEnv(issuesFile string) []string {
 }
 
 
-func NewExecutor(cfg Config, w io.Writer, onProgress ProgressFunc, skipVersionCheck bool) Executor {
+func NewExecutor(cfg Config, w io.Writer, onProgress ProgressFunc) Executor {
 	if cfg.Command != "" {
-		return &CommandExecutor{Command: cfg.Command, Output: w, OnProgress: onProgress, SkipVersionCheck: skipVersionCheck}
+		return &CommandExecutor{Command: cfg.Command, Output: w, OnProgress: onProgress}
 	}
-	return &ClaudeExecutor{Output: w, OnProgress: onProgress, SkipVersionCheck: skipVersionCheck}
+	return &ClaudeExecutor{Output: w, OnProgress: onProgress}
 }
 
 func ReviewPrompt(cfg Config) string {

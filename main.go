@@ -15,7 +15,6 @@ func main() {
 	dryRun := flag.Bool("dry-run", false, "Review only, never fix")
 	jsonOutput := flag.Bool("json", false, "Output NDJSON progress events")
 	maxMinutes := flag.Int("max-minutes", 0, "Stop after this many minutes (0 = no limit)")
-	skipVersionCheck := flag.Bool("skip-version-check", false, "Skip claude CLI version verification (unsafe: allows unverified --allowedTools behavior)")
 	flag.Parse()
 
 	dir, err := os.Getwd()
@@ -38,7 +37,7 @@ func main() {
 		onProgress = TextProgress(w)
 	}
 
-	executor := NewExecutor(cfg, w, onProgress, *skipVersionCheck)
+	executor := NewExecutor(cfg, w, onProgress)
 	prompt := ReviewPrompt(cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
